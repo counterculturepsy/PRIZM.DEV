@@ -66,7 +66,12 @@ describe("configured industries", () => {
       "Beauty & Wellness", "Retail & E-Commerce Prospects", "Legal & Accounting Services", "Construction & Engineering", "Travel & Tourism Agencies",
       "IT & Software Companies",
     ]);
-    expect(entries.flatMap(([, tags]) => tags)).toHaveLength(25);
+    expect(entries.flatMap(([, tags]) => tags)).toHaveLength(27);
+  });
+
+  it("includes fast food and bars under Restaurants & Cafés without changing the other industries", () => {
+    expect(OSM_INDUSTRY_FILTERS["Restaurants & Cafés"]).toEqual(["amenity=restaurant", "amenity=cafe", "amenity=fast_food", "amenity=bar"]);
+    expect(OSM_INDUSTRY_FILTERS["Hotels & Accommodation"]).toEqual(["tourism=hotel", "tourism=guest_house", "tourism=hostel"]);
   });
 
   it("builds a valid query for every industry and never assigns one tag to two industries", () => {

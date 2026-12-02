@@ -17,7 +17,9 @@ export type IndustryFilters = Readonly<Record<string, readonly string[]>>;
  */
 export const OSM_INDUSTRY_FILTERS: IndustryFilters = {
   "Hotels & Accommodation": ["tourism=hotel", "tourism=guest_house", "tourism=hostel"],
-  "Restaurants & Cafés": ["amenity=restaurant", "amenity=cafe"],
+  // fast_food and bar are standard Map features tags. They only match data that was exported with them: the extracts
+  // loaded before 2026-11-23 were filtered without these two tags, so results do not include them until an approved refresh.
+  "Restaurants & Cafés": ["amenity=restaurant", "amenity=cafe", "amenity=fast_food", "amenity=bar"],
   "Real Estate Agencies": ["office=estate_agent"],
   "Medical & Dental Practices": ["amenity=doctors", "amenity=dentist", "healthcare=clinic"],
   "Automotive Businesses": ["shop=car_repair", "shop=car", "shop=tyres"],

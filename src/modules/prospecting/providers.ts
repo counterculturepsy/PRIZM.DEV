@@ -34,6 +34,12 @@ export type BusinessSearchRecord = Readonly<{
   province?: SourcedValue<string>;
   industry?: SourcedValue<string>;
   sourceUrl?: string;
+  /** Coordinates of the business, when the source supplies them. */
+  location?: Readonly<{ lat: number; lon: number }>;
+  /** Distance in kilometres from the centre of the searched place, when the provider measured it. */
+  distanceKm?: number;
+  /** Source category tags that matched the search (for example `amenity=cafe`). */
+  categories?: readonly string[];
 }>;
 
 export type BusinessSearchPage = Readonly<{

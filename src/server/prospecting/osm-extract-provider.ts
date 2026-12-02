@@ -178,8 +178,11 @@ export class OsmExtractProvider implements DiscoveryProvider {
       value, kind, confidence: "medium", source, observedAt,
     });
 
-    const records = page.map(({ place }): BusinessSearchRecord => ({
+    const records = page.map(({ place, distance }): BusinessSearchRecord => ({
       externalId: `${place.osmType}/${place.osmId}`,
+      location: { lat: place.lat, lon: place.lon },
+      distanceKm: Math.round(distance * 100) / 100,
+      categories: place.matchedTags.filter((tag) => tags.includes(tag)),
       name: fact(place.name),
       ...(place.website ? { website: fact(place.website) } : {}),
       ...(place.phone ? { phone: fact(place.phone) } : {}),

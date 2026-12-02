@@ -321,3 +321,66 @@ a, button { -webkit-tap-highlight-color: transparent; }
  .obsidian-review-item strong { font-size:14px; } .obsidian-review-item small { font-size:12px; }
  .obsidian-chart-note { font-size:9px; }
 }
+
+/* Proposal Atelier: reference-matched workbench surfaces. */
+.app-shell main.proposal-studio { max-width:1800px; padding:0 14px 18px; }
+.atelier-breadcrumb { display:flex; align-items:center; gap:12px; height:40px; font-size:12px; color:#aaaab7; border-bottom:1px solid #26272d; }
+.atelier-breadcrumb strong { color:#f6f5fa; font-weight:600; }
+.atelier-toolbar { display:flex; align-items:center; gap:10px; min-height:52px; }
+.atelier-toolbar>div { display:flex; margin-right:auto; border:1px solid #292a32; border-radius:6px; }
+.atelier-toolbar [role=tab] { min-width:70px; padding:7px 15px; font-size:11px; border:1px solid transparent; border-radius:5px; }
+.atelier-toolbar [aria-selected=true] { border-color:#28d9df; color:#ddffff; background:#112327; box-shadow:0 0 9px #19dce31a; }
+.atelier-button { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:7px 12px; border:1px solid #41414c; border-radius:5px; font-size:11px; background:linear-gradient(#18191e,#0d0e12); }
+.atelier-primary { display:inline-flex; align-items:center; justify-content:center; gap:13px; border:1px solid #a044d9; border-radius:5px; padding:8px 16px; font-size:11px; color:white; background:linear-gradient(#b12de6,#6715a8); box-shadow:inset 0 1px #ffffff24; }
+.atelier-grid { display:grid; grid-template-columns:minmax(180px,.8fr) minmax(300px,1.35fr) minmax(240px,1fr); gap:10px; align-items:start; }
+.atelier-outline,.atelier-canvas,.atelier-details { border:1px solid #25262e; background:linear-gradient(135deg,#141519,#0c0d10); border-radius:9px; min-width:0; }
+.atelier-outline { padding:13px 9px; min-height:calc(100svh - 190px); }
+.atelier-outline h2,.atelier-details>h2 { font-size:13px; font-weight:600; }
+.atelier-outline>p { font-size:10px; color:#aeb0bc; margin:4px 0 14px; }
+.atelier-outline nav { display:grid; gap:6px; }
+.atelier-outline nav button { display:flex; align-items:center; gap:8px; border:1px solid #303139; border-radius:5px; background:linear-gradient(#191a1f,#111216); padding:8px; font-size:11px; text-align:left; }
+.atelier-outline nav button span:nth-last-child(2) { flex:1; }
+.atelier-outline nav button[aria-current=true] { border-color:#29d4d7; background:linear-gradient(100deg,#123238,#0d1b20); box-shadow:0 0 9px #24cfd41a; }
+.atelier-outline>.atelier-button { margin-top:15px; width:100%; }
+.atelier-canvas { padding:8px; }
+.atelier-canvas-tools { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #30313a; padding:0 0 9px; font-size:10px; color:#cacbd5; }
+.atelier-canvas-tools>span,.atelier-canvas-tools>div { display:flex; align-items:center; gap:10px; padding:3px 6px; border:1px solid #363740; background:#1b1c22; border-radius:4px; }
+.atelier-canvas-tools button { padding:3px; }
+.atelier-paper-scroll { overflow:auto; padding:9px; }
+.atelier-cover { position:relative; isolation:isolate; overflow:hidden; aspect-ratio:210/297; min-width:240px; padding:10% 7%; background:#08080e url('/branding/hoax1g-dev-geometric-artwork.png') center bottom/cover no-repeat; border:1px solid #c3b3d5; box-shadow:0 0 18px #0008; }
+.atelier-cover:before { content:''; position:absolute; z-index:-1; inset:0; background:linear-gradient(100deg,#08080ef5 10%,#09090ddc 55%,#09090d11),linear-gradient(0deg,transparent 10%,#07070bcc 55%,transparent); }
+.atelier-cover-logo { width:53%; height:auto; margin-bottom:17%; }
+.atelier-eyebrow { font-size:9px; color:#e1dfeb; margin-bottom:14px; }
+.app-shell .atelier-cover h1 { font-size:clamp(23px,2.2vw,40px); line-height:1.08; letter-spacing:-.035em; font-weight:700; max-width:95%; color:#faf8ff; }
+.atelier-cover-summary { margin-top:13px; font-size:12px; line-height:1.6; color:#d2cfdc; white-space:pre-wrap; }
+.atelier-prepared { display:grid; grid-template-columns:1fr 1fr; gap:15px; margin-top:15%; }
+.atelier-prepared small { color:#4bdeea; font-size:8px; display:block; margin-bottom:8px; }
+.atelier-prepared strong { font-size:10px; display:block; }
+.atelier-cover-footer { position:absolute; left:7%; bottom:7%; font-size:9px; color:#bdb8cd; }
+.atelier-details { padding:12px; display:grid; gap:10px; }
+.atelier-details>section { border:1px solid #34343d; border-radius:6px; padding:12px; background:linear-gradient(120deg,#1c1c24,#15151c); }
+.atelier-details h3 { font-size:11px; font-weight:600; display:flex; align-items:center; gap:7px; margin-bottom:12px; }
+.atelier-details strong { font-size:12px; }
+.atelier-details p,.atelier-details a { font-size:10px; line-height:1.6; margin-top:6px; color:#c4c0d0; }
+.atelier-details a { color:#5fe1ed; }
+.atelier-status { font-size:10px; color:#edd899; background:#463b21; border:1px solid #716139; border-radius:5px; padding:3px 7px; display:inline-block; }
+.atelier-details summary { font-size:11px; cursor:pointer; }
+.atelier-details details>div { padding:12px; margin-top:8px; }
+.atelier-versions { border:1px solid #33343e; padding:24px; border-radius:8px; }
+.atelier-versions>p { font-size:13px; color:#aaa9bb; margin:12px 0; }
+.atelier-editor { margin-top:18px; border:1px solid #4c3a60; border-radius:10px; padding:20px; background:#101116; }
+.atelier-editor[hidden] { display:none; }
+.atelier-editor-heading { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+.atelier-editor>div:last-child { max-width:850px; margin:auto; }
+.atelier-preview-only { grid-template-columns:minmax(280px,650px); justify-content:center; }
+.atelier-preview-only>.atelier-outline,.atelier-preview-only>.atelier-details { display:none; }
+/* Saved versions use the same dark document composition without altering their snapshot. */
+.proposal-saved-studio .proposal-workbench { grid-template-columns:210px minmax(0,1fr) 290px; gap:12px; }
+.proposal-saved-studio .proposal-outline { padding:12px; background:linear-gradient(130deg,#16171b,#0d0e11); }
+.proposal-saved-studio .proposal-outline nav a { padding:9px; font-size:11px; border-radius:5px; }
+.proposal-saved-studio .proposal-paper { position:relative; isolation:isolate; aspect-ratio:210/297; overflow:hidden; background:#08080e url('/branding/hoax1g-dev-geometric-artwork.png') center/cover no-repeat; border-color:#ac96c5; padding:9%; }
+.proposal-saved-studio .proposal-paper:before { content:''; position:absolute; inset:0; z-index:-1; background:linear-gradient(100deg,#08080ef5,#09090ddc 55%,#09090d11); }
+.proposal-saved-studio .proposal-paper h2 { font-size:clamp(28px,2.5vw,44px); line-height:1.1; }
+.proposal-saved-studio .proposal-workbench>aside:last-child>div { padding:15px; background:linear-gradient(130deg,#1b1b22,#121318); border-radius:8px; }
+@media(max-width:1200px) { .atelier-grid { grid-template-columns:180px minmax(0,1fr); } .atelier-details { grid-column:1/-1; grid-template-columns:repeat(2,minmax(0,1fr)); } .atelier-details>h2 { grid-column:1/-1; } .proposal-saved-studio .proposal-workbench { grid-template-columns:180px minmax(0,1fr); } .proposal-saved-studio .proposal-workbench>aside:last-child { grid-column:1/-1; } }
+@media(max-width:767px) { .atelier-toolbar { flex-wrap:wrap; padding:10px 0; } .atelier-toolbar>div { width:100%; } .atelier-grid { grid-template-columns:minmax(0,1fr); } .atelier-outline { min-height:0; } .atelier-outline nav { grid-template-columns:repeat(2,minmax(0,1fr)); } .atelier-details { grid-template-columns:minmax(0,1fr); } .atelier-cover { min-width:0; } .app-shell .atelier-cover h1 { font-size:32px; } .atelier-editor { padding:10px; } .atelier-editor-heading { gap:10px; } .proposal-saved-studio .proposal-workbench { grid-template-columns:minmax(0,1fr); } }

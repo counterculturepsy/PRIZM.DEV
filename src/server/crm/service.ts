@@ -1,10 +1,12 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { WorkspaceScope } from "@/modules/workspaces/scope";
 import { dealLifecycle, normalizeEmail, normalizePhone, type DealStage } from "@/modules/crm/validation";
+import { qualifyStoredCompany } from "@/modules/prospecting/company-qualification";
 import { getDatabase } from "@/server/db";
 import {
   auditLogs,
   companies,
+  companySources,
   contacts,
   crmActivities,
   crmNotes,
@@ -71,9 +73,20 @@ export async function createCrmLead(scope: WorkspaceScope, input: { companyId: s
       workspaceId: scope.workspaceId, leadId: created.id, actorUserId: scope.userId,
       type: "lead_created", summary: "CRM lead created.",
     });
+    // Record how the company qualified at conversion. Computed from stored fields only; nothing about the company changes.
+    const [companyRecord] = await tx.select().from(companies)
+      .where(and(eq(companies.workspaceId, scope.workspaceId), eq(companies.id, input.companyId))).limit(1);
+    const sourceRecords = await tx.select().from(companySources)
+      .where(and(eq(companySources.workspaceId, scope.workspaceId), eq(companySources.companyId, input.companyId)));
+    const qualification = companyRecord ? qualifyStoredCompany(companyRecord, sourceRecords).current : null;
     await tx.insert(auditLogs).values({
       workspaceId: scope.workspaceId, actorUserId: scope.userId, action: "crm.lead_created",
-      targetType: "lead", targetId: created.id, metadata: { companyId: input.companyId, sourceOpportunityId: input.sourceOpportunityId ?? null },
+      targetType: "lead", targetId: created.id,
+      metadata: {
+        companyId: input.companyId,
+        sourceOpportunityId: input.sourceOpportunityId ?? null,
+        ...(qualification ? { qualificationModel: qualification.modelVersion, qualificationScore: qualification.totalScore, qualificationConfidence: qualification.confidence.level } : {}),
+      },
     });
     return { leadId: created.id, created: true } as const;
   });

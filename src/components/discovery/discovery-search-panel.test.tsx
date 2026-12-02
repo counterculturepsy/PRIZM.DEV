@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchState } from "@/app/app/discover/search-state";
+import { qualifyBusiness, type QualificationInput } from "@/modules/prospecting/qualification";
 import type { DiscoveryCandidate, DiscoveryPreview } from "@/server/prospecting/discovery-search";
 
 const searchCompaniesAction = vi.fn<(formData: FormData) => Promise<SearchState>>();
@@ -28,14 +29,19 @@ const sources = [
 const industries = ["Restaurants & Cafés", "IT & Software Companies"];
 const initial = { country: "ZA", city: "", industry: "", keyword: "" };
 
+const qualification = (extra: Partial<QualificationInput> = {}) => qualifyBusiness({
+  name: "Quán Phở", industry: "Restaurants & Cafés", website: null, phone: null, email: null, address: null, city: "Hanoi", countryCode: "VN", distanceKm: 1, source: { provider: "fixture" }, ...extra,
+});
 const candidate = (id: number, extra: Partial<DiscoveryCandidate> = {}): DiscoveryCandidate => ({
   token: `token-${id}`, externalId: `fixture/${id}`, name: `Quán Phở ${id} [FIXTURE]`, website: null, domain: `site-${id}.example.test`, phone: null, email: null,
-  address: null, city: "Hanoi", region: "Hanoi", industry: "Restaurants & Cafés", countryCode: "VN", sourceUrl: null, existingCompanyId: null, ...extra,
+  address: null, city: "Hanoi", region: "Hanoi", industry: "Restaurants & Cafés", countryCode: "VN", sourceUrl: null, existingCompanyId: null,
+  existingBasis: null, qualification: qualification(), categories: ["amenity=restaurant"], distanceKm: 1, possibleDuplicates: [], ...extra,
 });
 const preview = (candidates: DiscoveryCandidate[], extra: Partial<DiscoveryPreview> = {}): DiscoveryPreview => ({
   providerId: "fixture", providerName: "Synthetic test fixtures", dataKind: "synthetic_fixture", attribution: "are synthetic local test fixtures",
   licenseName: "Synthetic data, not real businesses", licenseUrl: "#fixture-data-notice", coverageBasis: "Synthetic fixture data (not live)",
-  query: { countryCode: "VN", city: "Hanoi", industry: "Restaurants & Cafés" }, candidates, nextCursor: null, ignoredFilters: [], skipped: 0, ...extra,
+  query: { countryCode: "VN", city: "Hanoi", industry: "Restaurants & Cafés" }, candidates, nextCursor: null, ignoredFilters: [], skipped: 0,
+  refinements: { phone: false, email: false, sort: "distance" }, totalMatches: null, scanned: null, scanTruncated: false, ...extra,
 });
 
 function renderPanel() {
@@ -81,7 +87,7 @@ describe("DiscoverySearchPanel", () => {
     expect(await screen.findByText("2 businesses shown · more available")).toBeInTheDocument();
     expect(screen.getByText("Synthetic test data", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByText(/Source: Synthetic test fixtures/)).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Search results" }).querySelectorAll("li")).toHaveLength(2);
+    expect(screen.getByRole("list", { name: "Search results" }).querySelectorAll(":scope > li")).toHaveLength(2);
     const form = searchCompaniesAction.mock.calls[0]?.[0];
     expect(form?.get("country")).toBe("VN");
     expect(form?.get("city")).toBe("Hanoi");
@@ -164,5 +170,87 @@ describe("DiscoverySearchPanel", () => {
     expect(screen.queryByRole("list", { name: "Search results" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("City")).toHaveValue("");
     expect(screen.getByLabelText("Country")).toHaveValue("ZA");
+  });
+
+  it("shows the lead score, missing data and an expandable explanation for each result", async () => {
+    const scored = candidate(1, { qualification: qualification({ website: "not a url", phone: "+84 24 3825 1234" }) });
+    searchCompaniesAction.mockResolvedValueOnce({ status: "results", preview: preview([scored]) });
+    renderPanel();
+    await submitSearch();
+    const score = await screen.findByLabelText(new RegExp(`Lead score ${scored.qualification.totalScore} out of 100`));
+    expect(score).toBeInTheDocument();
+    const summary = screen.getByRole("list", { name: "Qualification summary" });
+    expect(summary).toHaveTextContent("Website: Invalid value");
+    expect(summary).toHaveTextContent("Phone: Listed");
+    expect(summary).toHaveTextContent("Email: Not listed");
+    expect(screen.getByText(/Missing from source:.*Email/)).toBeInTheDocument();
+    expect(screen.getByText(/Invalid in source: Website/)).toBeInTheDocument();
+    expect(screen.getByText("Why this score")).toBeInTheDocument();
+    expect(screen.getByText(/Website opportunity \d+\/30\./)).toBeInTheDocument();
+    expect(screen.getByText(/no website was visited/)).toBeInTheDocument();
+  });
+
+  it("reports exact totals for a filtered search and says when the scan limit was reached", async () => {
+    searchCompaniesAction.mockResolvedValueOnce({
+      status: "results",
+      preview: preview([candidate(1)], { totalMatches: 12, scanned: 5000, scanTruncated: true, nextCursor: "o:50", refinements: { phone: false, email: false, sort: "score", minScore: 40 } }),
+    });
+    renderPanel();
+    await submitSearch();
+    expect(await screen.findByText("12 matching businesses · showing 1")).toBeInTheDocument();
+    expect(screen.getByText(/Filtered from the 5000 businesses found for this search/)).toBeInTheDocument();
+    expect(screen.getByText(/scan limit was reached/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Load more results" })).toBeInTheDocument();
+  });
+
+  it("explains when filters remove every result, rather than saying nothing was found", async () => {
+    searchCompaniesAction.mockResolvedValueOnce({ status: "results", preview: preview([], { totalMatches: 0, scanned: 80 }) });
+    renderPanel();
+    await submitSearch();
+    expect(await screen.findByText(/None of the 80 businesses found for this search match your filters/)).toBeInTheDocument();
+  });
+
+  it("flags possible duplicates without merging and explains an exact source match", async () => {
+    const duplicate = candidate(1, { possibleDuplicates: [{ companyId: "11111111-1111-4111-8111-111111111111", companyName: "Existing Pho", reason: "same_phone", explanation: "Existing Pho in this workspace lists the same phone number. This may be the same business. It was not merged automatically." }] });
+    const known = candidate(2, { existingCompanyId: "22222222-2222-4222-8222-222222222222", existingBasis: "same_source" });
+    searchCompaniesAction.mockResolvedValueOnce({ status: "results", preview: preview([duplicate, known]) });
+    renderPanel();
+    await submitSearch();
+    expect(await screen.findByText(/lists the same phone number\. This may be the same business\. It was not merged automatically\./)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review Existing Pho" })).toHaveAttribute("href", "/app/companies/11111111-1111-4111-8111-111111111111");
+    expect(screen.getByText("Saved earlier from this exact source record.")).toBeInTheDocument();
+    expect(screen.getAllByText("Save company", { exact: false }).length).toBeGreaterThan(0);
+  });
+
+  it("sends the chosen filters and sort order with the search", async () => {
+    searchCompaniesAction.mockResolvedValue({ status: "results", preview: preview([candidate(1)]) });
+    render(<DiscoverySearchPanel categories={{ "Restaurants & Cafés": [{ value: "amenity=cafe", label: "Cafe" }] }} countries={countries} industries={industries} initial={initial} sources={sources} />);
+    fireEvent.change(screen.getByLabelText("Website status"), { target: { value: "missing" } });
+    fireEvent.change(screen.getByLabelText("Minimum score (0 to 100)"), { target: { value: "40" } });
+    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "score" } });
+    fireEvent.click(screen.getByLabelText("Has a valid phone number"));
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "VN" } });
+    fireEvent.change(screen.getByLabelText("City"), { target: { value: "Hanoi" } });
+    fireEvent.change(screen.getByLabelText("Industry"), { target: { value: "Restaurants & Cafés" } });
+    fireEvent.change(screen.getByLabelText("Category"), { target: { value: "amenity=cafe" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(searchCompaniesAction).toHaveBeenCalled());
+    const sent = searchCompaniesAction.mock.calls[0]?.[0];
+    expect(sent?.get("website")).toBe("missing");
+    expect(sent?.get("minScore")).toBe("40");
+    expect(sent?.get("sort")).toBe("score");
+    expect(sent?.get("category")).toBe("amenity=cafe");
+    expect(sent?.get("hasPhone")).toBe("on");
+    expect(sent?.get("hasEmail")).toBeNull();
+  });
+
+  it("clears the refinement filters when the form is reset", () => {
+    renderPanel();
+    fireEvent.change(screen.getByLabelText("Website status"), { target: { value: "missing" } });
+    fireEvent.click(screen.getByLabelText("Has a valid email"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(screen.getByLabelText("Website status")).toHaveValue("");
+    expect(screen.getByLabelText("Has a valid email")).not.toBeChecked();
+    expect(screen.getByLabelText("Sort by")).toHaveValue("distance");
   });
 });

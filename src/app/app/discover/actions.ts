@@ -77,6 +77,15 @@ export async function searchCompaniesAction(formData: FormData): Promise<SearchS
       scope,
       { countryCode: text(formData, "country"), industry: text(formData, "industry"), city: text(formData, "city"), province: text(formData, "province"), keyword: text(formData, "keyword") },
       text(formData, "cursor"),
+      {},
+      {
+        website: text(formData, "website"),
+        phone: text(formData, "hasPhone"),
+        email: text(formData, "hasEmail"),
+        minScore: text(formData, "minScore"),
+        category: text(formData, "category"),
+        sort: text(formData, "sort"),
+      },
     );
     return { status: "results", preview };
   } catch (error) {

@@ -25,6 +25,9 @@ const recordSchema = z.object({
   province: sourcedValue.optional(),
   industry: sourcedValue.optional(),
   sourceUrl: z.string().max(500).optional(),
+  location: z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).optional(),
+  distanceKm: z.number().finite().min(0).max(1_000).optional(),
+  categories: z.array(z.string().max(80)).max(12).optional(),
 });
 
 const payloadSchema = z.object({

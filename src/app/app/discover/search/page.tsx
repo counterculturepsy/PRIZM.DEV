@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Building2, ExternalLink, Search } from "lucide-react";
 import { CompanyCsvImportForm } from "@/components/forms/company-csv-import-form";
-import { DiscoverySearchPanel, type CountryOption, type SourceOption } from "@/components/discovery/discovery-search-panel";
+import { DiscoverySearchPanel, type CategoryOptions, type CountryOption, type SourceOption } from "@/components/discovery/discovery-search-panel";
 import { SaveSearchForm } from "@/components/forms/save-search-form";
 import { Card } from "@/components/ui/card";
 import { Input, Label, selectClassName } from "@/components/ui/form-controls";
 import { listKnownCities, SUPPORTED_COUNTRIES } from "@/modules/prospecting/geography";
+import { OSM_INDUSTRY_FILTERS } from "@/modules/prospecting/overpass";
 import { hasCapability } from "@/modules/workspaces/scope";
 import { getDiscoveryStatus } from "@/server/prospecting/discovery";
 import { COMPANY_PAGE_SIZE, countCompanyMatches, getCompanyFilterOptions, listCompanies, type CompanyFilters } from "@/server/prospecting/queries";
@@ -38,6 +39,10 @@ export default async function CompanySearchPage({ searchParams }: { searchParams
       keyword: provider.capabilities?.keyword ?? false,
     }))
     : [];
+  const categoryOptions: CategoryOptions = Object.fromEntries(Object.entries(OSM_INDUSTRY_FILTERS).map(([industry, tags]) => [
+    industry,
+    tags.map((tag) => ({ value: tag, label: (tag.split("=")[1] ?? tag).replace(/_/gu, " ").replace(/^./u, (letter) => letter.toUpperCase()) })),
+  ]));
   const requestedIndustry = first(params.dindustry);
   const initialSearch = {
     country: SUPPORTED_COUNTRIES.find((country) => country.code === first(params.dcountry))?.code ?? "ZA",
@@ -61,7 +66,7 @@ export default async function CompanySearchPage({ searchParams }: { searchParams
     </form></Card>
     {canWrite ? <Card className="mt-4 p-5 sm:p-6"><SaveSearchForm filters={filters} /></Card> : null}
     {canWrite ? (discovery.enabled
-      ? <div className="mt-4"><DiscoverySearchPanel countries={countryOptions} industries={discovery.industries} initial={initialSearch} sources={sourceOptions} /></div>
+      ? <div className="mt-4"><DiscoverySearchPanel categories={categoryOptions} countries={countryOptions} industries={discovery.industries} initial={initialSearch} sources={sourceOptions} /></div>
       : <Card className="mt-4 p-5 sm:p-6"><p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">External discovery</p><p className="mt-2 text-sm text-muted-foreground">{discovery.reason}</p></Card>) : null}
     <div className="mt-8 flex items-center justify-between"><h2 className="text-xl font-semibold">{total} {total === 1 ? "company" : "companies"}</h2><span className="text-xs text-muted-foreground">{total > COMPANY_PAGE_SIZE ? `Page ${page} of ${totalPages}` : "Workspace records"}</span></div>
     {rows.length === 0 ? <Card className="mt-4 p-8 text-center"><Building2 className="mx-auto size-8 text-muted-foreground" /><h2 className="mt-4 font-semibold">No companies match</h2><p className="mt-2 text-sm text-muted-foreground">Change the filters or import an approved CSV below.</p></Card> : <Card className="mt-4 overflow-hidden"><div className="relative overflow-x-auto"><table><thead><tr><th>Business</th><th>Industry</th><th>Location</th><th>Website</th><th><span className="sr-only">Open company</span></th></tr></thead><tbody>{rows.map(company=><tr className="hover:bg-white/5" key={company.id}><td><Link className="font-medium hover:text-primary" href={"/app/companies/"+company.id}>{company.name}</Link></td><td className="text-muted-foreground">{company.industry || "Not supplied"}</td><td className="text-muted-foreground">{[company.city,company.province,company.countryCode].filter(Boolean).join(", ")}</td><td className="text-xs text-cyan">{company.domain || "Not supplied"}</td><td><Link aria-label={"Open "+company.name} href={"/app/companies/"+company.id}><ExternalLink className="size-4" /></Link></td></tr>)}</tbody></table></div></Card>}
