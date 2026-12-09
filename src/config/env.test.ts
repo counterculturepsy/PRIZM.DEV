@@ -39,6 +39,56 @@ describe("serverEnvSchema", () => {
     expect(serverEnvSchema.safeParse({ ...valid, PASSWORD_AUTH_ENABLED: "yes" }).success).toBe(false);
   });
 
+  it("allows OAuth login to be disabled without deleting provider credentials", () => {
+    expect(serverEnvSchema.parse(valid).OAUTH_LOGIN_ENABLED).toBe(true);
+    expect(serverEnvSchema.parse({ ...valid, OAUTH_LOGIN_ENABLED: "false" }).OAUTH_LOGIN_ENABLED).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...valid, OAUTH_LOGIN_ENABLED: "yes" }).success).toBe(false);
+  });
+
+  it("requires a complete transactional email configuration", () => {
+    const complete = {
+      ...valid,
+      RESEND_API_KEY: "re_test_key_long_enough",
+      AUTH_EMAIL_FROM: "PRIZM.DEV <auth@prizm.example>",
+      AUTH_EMAIL_REPLY_TO: "support@prizm.example",
+      ADMIN_NOTIFICATION_EMAIL: "admin@prizm.example",
+    };
+    expect(serverEnvSchema.safeParse(complete).success).toBe(true);
+    expect(serverEnvSchema.safeParse({ ...valid, RESEND_API_KEY: complete.RESEND_API_KEY }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...valid, AUTH_EMAIL_FROM: complete.AUTH_EMAIL_FROM }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...valid, ADMIN_NOTIFICATION_EMAIL: complete.ADMIN_NOTIFICATION_EMAIL }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...valid, AUTH_EMAIL_REPLY_TO: complete.AUTH_EMAIL_REPLY_TO }).success).toBe(false);
+  });
+
+  it("selects and validates Brevo without weakening Resend compatibility", () => {
+    const common = {
+      ...valid,
+      AUTH_EMAIL_FROM: "PRIZM.DEV <countercultureliveact@gmail.com>",
+      ADMIN_NOTIFICATION_EMAIL: "admin@prizm.example",
+    };
+    expect(serverEnvSchema.safeParse({
+      ...common,
+      AUTH_EMAIL_PROVIDER: "brevo",
+      BREVO_API_KEY: "xkeysib-test-key-long-enough",
+    }).success).toBe(true);
+    expect(serverEnvSchema.safeParse({ ...common, AUTH_EMAIL_PROVIDER: "brevo" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...common, BREVO_API_KEY: "xkeysib-test-key-long-enough" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...common, AUTH_EMAIL_PROVIDER: "unknown", BREVO_API_KEY: "xkeysib-test-key-long-enough" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...common, RESEND_API_KEY: "re_test_key_long_enough" }).success).toBe(true);
+  });
+
+  it("rejects malformed authentication sender identities", () => {
+    const configured = {
+      ...valid,
+      AUTH_EMAIL_PROVIDER: "brevo",
+      BREVO_API_KEY: "xkeysib-test-key-long-enough",
+      ADMIN_NOTIFICATION_EMAIL: "admin@prizm.example",
+    };
+    expect(serverEnvSchema.safeParse({ ...configured, AUTH_EMAIL_FROM: "PRIZM.DEV <not-an-email>" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...configured, AUTH_EMAIL_FROM: "not-an-email" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...configured, AUTH_EMAIL_FROM: "countercultureliveact@gmail.com" }).success).toBe(true);
+  });
+
   it("rejects ambiguous website audit switches", () => {
     expect(serverEnvSchema.safeParse({ ...valid, WEBSITE_AUDIT_ENABLED: "yes" }).success).toBe(false);
     expect(serverEnvSchema.parse({ ...valid, WEBSITE_AUDIT_ENABLED: "false" }).WEBSITE_AUDIT_ENABLED).toBe(false);
@@ -89,5 +139,52 @@ describe("serverEnvSchema", () => {
   it("keeps campaign delivery fail-closed in this release", () => {
     expect(serverEnvSchema.parse({ ...valid, CAMPAIGN_DELIVERY_ENABLED: "false" }).CAMPAIGN_DELIVERY_ENABLED).toBe(false);
     expect(serverEnvSchema.safeParse({ ...valid, CAMPAIGN_DELIVERY_ENABLED: "true" }).success).toBe(false);
+  });
+});
+
+describe("TEST-ONLY email mode configuration", () => {
+  const testMode = {
+    ...valid,
+    AUTH_EMAIL_PROVIDER: "resend",
+    RESEND_API_KEY: "re_test_key_long_enough",
+    AUTH_EMAIL_FROM: "PRIZM.DEV <onboarding@resend.dev>",
+    ADMIN_NOTIFICATION_EMAIL: "owner@example.test",
+    AUTH_EMAIL_TEST_MODE: "true",
+    AUTH_EMAIL_TEST_ALLOWLIST: "owner@example.test",
+  };
+
+  it("accepts a complete test-only configuration, including on a Preview environment", () => {
+    expect(serverEnvSchema.safeParse(testMode).success).toBe(true);
+    expect(serverEnvSchema.safeParse({ ...testMode, VERCEL_ENV: "preview" }).success).toBe(true);
+  });
+
+  it("refuses test-only mode, or the test sender, in a Production environment", () => {
+    expect(serverEnvSchema.safeParse({ ...testMode, VERCEL_ENV: "production" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_TEST_MODE: "false", VERCEL_ENV: "production" }).success).toBe(false);
+  });
+
+  it("refuses the resend.dev test sender unless test mode and an allowlist are on", () => {
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_TEST_MODE: "false" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_TEST_MODE: undefined }).success).toBe(false);
+  });
+
+  it("requires the Resend provider, the test sender, a valid non-empty allowlist and an allowlisted administrator", () => {
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "xkeysib-test-key-long-enough" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_FROM: "PRIZM.DEV <no-reply@auth.hoax1g.dev>" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_TEST_ALLOWLIST: "" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...testMode, AUTH_EMAIL_TEST_ALLOWLIST: "not-an-email" }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...testMode, ADMIN_NOTIFICATION_EMAIL: "someone-else@example.test" }).success).toBe(false);
+  });
+
+  it("does not affect a normal custom-domain configuration, even on Production", () => {
+    const normal = {
+      ...valid,
+      AUTH_EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_live_key_long_enough",
+      AUTH_EMAIL_FROM: "PRIZM.DEV <no-reply@auth.hoax1g.dev>",
+      ADMIN_NOTIFICATION_EMAIL: "admin@hoax1g.dev",
+    };
+    expect(serverEnvSchema.safeParse(normal).success).toBe(true);
+    expect(serverEnvSchema.safeParse({ ...normal, VERCEL_ENV: "production" }).success).toBe(true);
   });
 });

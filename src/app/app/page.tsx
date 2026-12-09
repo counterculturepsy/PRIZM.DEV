@@ -1,27 +1,37 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, BriefcaseBusiness, Building2, MapPin, Target, Users } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { ObsidianOverview } from "@/components/app/obsidian-overview";
 import { Card } from "@/components/ui/card";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { dashboardLeadStatuses, dashboardProposalStatuses, getClientAcquisitionDashboard, parseDashboardFilters, type ClientAcquisitionDashboard } from "@/server/dashboard/queries";
+import { getOverviewPipeline } from "@/server/dashboard/overview";
+import { listOpportunityFeed } from "@/server/opportunities/queries";
 import { getWorkspaceContext } from "@/server/workspaces/context";
-import { getIdealCustomerProfile, listServices, listWorkspaceMembers } from "@/server/workspaces/queries";
-import { countCompanies } from "@/server/prospecting/queries";
 
-export const metadata: Metadata = { title: "Dashboard" };
+export const metadata: Metadata = { title: "Client acquisition dashboard" };
+const rangeLabels = { "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", ytd: "Year to date", all: "All time" } as const;
+const statusLabel = (value: string) => value === "all" ? "All statuses" : value.charAt(0).toUpperCase() + value.slice(1);
 
-export default async function DashboardPage() {
-  const { workspace, scope } = await getWorkspaceContext();
-  if (!workspace.onboardingCompleted) {
-    return <main className="mx-auto max-w-6xl px-5 py-10 sm:px-6 lg:px-8"><Card className="p-7 sm:p-10"><p className="font-mono text-xs uppercase tracking-[0.18em] text-cyan">Setup required</p><h1 className="mt-3 text-3xl font-semibold">Shape your first opportunity search.</h1><p className="mt-3 max-w-2xl text-muted-foreground">Tell PRIZM.DEV what you sell, where you work, and which businesses fit. This creates workspace-owned services and your first ICP.</p><Link className="mt-7 inline-flex min-h-11 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground" href="/app/onboarding">Continue onboarding <ArrowRight className="ml-2 size-4" /></Link></Card></main>;
-  }
+function DashboardFilters({ filters }: { filters: ClientAcquisitionDashboard["filters"] }) {
+  return <form aria-label="Dashboard filters" className="obsidian-filter-form" method="get">
+    <label>Date range<select defaultValue={filters.range} name="range">{Object.entries(rangeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+    <label>Lead status<select defaultValue={filters.leadStatus} name="leadStatus">{dashboardLeadStatuses.map(value => <option key={value} value={value}>{value === "active" ? "Active only" : statusLabel(value)}</option>)}</select></label>
+    <label>Proposal status<select defaultValue={filters.proposalStatus} name="proposalStatus">{dashboardProposalStatuses.map(value => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label>
+    <button className={buttonVariants({ variant: "secondary" })} type="submit">Apply filters</button>
+  </form>;
+}
 
-  const [serviceRows, profile, members, companyCount] = await Promise.all([listServices(scope), getIdealCustomerProfile(scope), listWorkspaceMembers(scope), countCompanies(scope)]);
-  const cards = [
-    { label: "Active services", value: serviceRows.filter((service) => service.active).length, icon: BriefcaseBusiness },
-    { label: "Target cities", value: profile?.cities.length ?? 0, icon: MapPin },
-    { label: "Target industries", value: profile?.industries.length ?? 0, icon: Target },
-    { label: "Team members", value: members.filter((member) => member.status === "active").length, icon: Users },
-    { label: "Companies", value: companyCount, icon: Building2 },
-  ];
-
-  return <main className="mx-auto max-w-7xl px-5 py-10 sm:px-6 lg:px-8"><p className="font-mono text-xs uppercase tracking-[0.18em] text-cyan">Workspace overview</p><h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">{workspace.name}</h1><p className="mt-3 text-muted-foreground">Your services, target profile, team, and tenant-owned prospect database in one place.</p><div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">{cards.map(({ label, value, icon: Icon }) => <Card className="p-5" key={label}><div className="flex items-center justify-between"><p className="text-sm text-muted-foreground">{label}</p><Icon className="size-4 text-primary" /></div><p className="mt-5 font-mono text-3xl font-semibold">{value}</p></Card>)}</div><Card className="mt-6 p-6"><h2 className="text-lg font-semibold">Prospect intelligence</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">Import an approved company dataset, search it by South African location and industry, and retain clear source provenance without uncontrolled scraping.</p><Link className="mt-5 inline-flex items-center text-sm font-semibold text-primary hover:underline" href="/app/discover/search">Open discovery <ArrowRight className="ml-2 size-4" /></Link></Card></main>;
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const [{ workspace, scope }, params] = await Promise.all([getWorkspaceContext(), searchParams]);
+  if (!workspace.onboardingCompleted) return <main className="mx-auto max-w-6xl px-5 py-10 sm:px-6 lg:px-8"><Card className="p-7 sm:p-10"><p className="font-mono text-xs uppercase tracking-[0.18em] text-cyan">Setup required</p><h1 className="mt-3 text-3xl font-semibold">Shape your first opportunity search.</h1><p className="mt-3 max-w-2xl text-muted-foreground">Tell HOAX1G.DEV STUDIOS what you sell, where you work, and which businesses fit. This creates workspace-owned services and your first ICP.</p><Link className={cn(buttonVariants(), "mt-7")} href="/app/onboarding">Continue onboarding <ArrowRight className="ml-2 size-4" /></Link></Card></main>;
+  const filters = parseDashboardFilters(params);
+  const asOf = new Date();
+  const [dashboard, pipeline, opportunities] = await Promise.all([
+    getClientAcquisitionDashboard(scope, filters, asOf),
+    getOverviewPipeline(scope, filters, asOf),
+    listOpportunityFeed(scope),
+  ]);
+  return <ObsidianOverview dashboard={dashboard} pipeline={pipeline} opportunities={opportunities} filters={<DashboardFilters filters={filters} />} />;
 }

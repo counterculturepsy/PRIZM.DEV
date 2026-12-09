@@ -148,7 +148,10 @@ export async function approveProposal(scope: WorkspaceScope, input: unknown) {
   });
 }
 
-export async function listProposals(scope: WorkspaceScope) {
+export const proposalListStatuses = ["draft", "approved", "declined", "expired", "superseded"] as const;
+export type ProposalListStatus = (typeof proposalListStatuses)[number];
+
+export async function listProposals(scope: WorkspaceScope, options: Readonly<{ status?: ProposalListStatus }> = {}) {
   const db = getDatabase();
   return db.transaction(async (tx) => {
     await tx.execute(sql`select id from workspaces where id = ${scope.workspaceId} for update`);
@@ -156,7 +159,8 @@ export async function listProposals(scope: WorkspaceScope) {
     return tx.select({ id: proposals.id, title: proposals.title, status: proposals.status, currentVersion: proposals.currentVersion, updatedAt: proposals.updatedAt, companyName: companies.name })
       .from(proposals).innerJoin(leads, and(eq(leads.workspaceId, proposals.workspaceId), eq(leads.id, proposals.leadId)))
       .innerJoin(companies, and(eq(companies.workspaceId, leads.workspaceId), eq(companies.id, leads.companyId)))
-      .where(eq(proposals.workspaceId, scope.workspaceId)).orderBy(desc(proposals.updatedAt)).limit(100);
+      .where(options.status ? and(eq(proposals.workspaceId, scope.workspaceId), eq(proposals.status, options.status)) : eq(proposals.workspaceId, scope.workspaceId))
+      .orderBy(desc(proposals.updatedAt)).limit(100);
   });
 }
 
@@ -169,6 +173,8 @@ export async function getProposal(scope: WorkspaceScope, proposalId: string) {
     await authorize(tx, scope, "read", true);
     const [proposal] = await tx.select().from(proposals).where(and(eq(proposals.workspaceId, scope.workspaceId), eq(proposals.id, proposalId))).limit(1);
     if (!proposal) return null;
+    const [lead] = await tx.select({ sourceOpportunityId: leads.sourceOpportunityId }).from(leads)
+      .where(and(eq(leads.workspaceId, scope.workspaceId), eq(leads.id, proposal.leadId))).limit(1);
     const [versions, events] = await Promise.all([
       tx.select().from(proposalVersions).where(and(eq(proposalVersions.workspaceId, scope.workspaceId), eq(proposalVersions.proposalId, proposalId))).orderBy(desc(proposalVersions.version)),
       tx.select({ action: auditLogs.action, actorUserId: auditLogs.actorUserId, metadata: auditLogs.metadata, createdAt: auditLogs.createdAt })
@@ -188,6 +194,7 @@ export async function getProposal(scope: WorkspaceScope, proposalId: string) {
     const number = (metadata: Record<string, unknown>, key: string) => typeof metadata[key] === "number" ? metadata[key] as number : null;
     return {
       ...proposal,
+      lead: lead ?? null,
       createdBy: person(proposal.createdByUserId)!,
       approvedBy: person(proposal.approvedByUserId),
       versions: attributedVersions,

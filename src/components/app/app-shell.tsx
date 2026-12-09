@@ -1,69 +1,37 @@
 import Link from "next/link";
-import { BarChart3, Bot, Building2, FileText, KanbanSquare, LayoutDashboard, Lightbulb, ListChecks, MessageSquareText, ScanSearch, Search, Settings, Users } from "lucide-react";
+import Image from "next/image";
+import { Bell, ChevronDown, CircleHelp, Search } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
+import { ChromeNavigation, MobileNavigation } from "./chrome-navigation";
 import { selectWorkspaceAction } from "@/app/app/actions";
 import type { WorkspaceSummary } from "@/server/workspaces/context";
-
-const activeLinks = [
-  { href: "/app", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/app/discover/search", label: "Discover", icon: Search },
-  { href: "/app/discover/opportunities", label: "Opportunities", icon: Lightbulb },
-  { href: "/app/companies", label: "Companies", icon: Building2 },
-  { href: "/app/audits", label: "Audits", icon: ScanSearch },
-  { href: "/app/leads", label: "CRM leads", icon: Users },
-  { href: "/app/crm/pipeline", label: "Pipeline", icon: KanbanSquare },
-  { href: "/app/crm/tasks", label: "Tasks", icon: ListChecks },
-  { href: "/app/ai/strategy", label: "AI strategy", icon: Bot },
-  { href: "/app/ai/outreach", label: "Outreach drafts", icon: MessageSquareText },
-  { href: "/app/proposals", label: "Proposals", icon: FileText },
-  { href: "/app/campaigns", label: "Campaign preparation", icon: MessageSquareText },
-  { href: "/app/reports/sales", label: "Reports", icon: BarChart3 },
-  { href: "/app/settings/profile", label: "Settings", icon: Settings },
-] as const;
-
-function Navigation() {
-  return (
-    <nav aria-label="Application" className="grid gap-1">
-      {activeLinks.map(({ href, label, icon: Icon }) => (
-        <Link className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={href} key={href}>
-          <Icon aria-hidden="true" className="size-4" />{label}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
-function WorkspaceSelect({ memberships, activeId }: { memberships: readonly WorkspaceSummary[]; activeId: string | undefined }) {
+function WorkspaceSelect({ memberships, activeId, id, stacked = false }: { memberships: readonly WorkspaceSummary[]; activeId: string | undefined; id: string; stacked?: boolean }) {
   if (memberships.length === 0) return <span className="text-xs text-muted-foreground">No workspace yet</span>;
   return (
     <form action={selectWorkspaceAction}>
-      <label className="sr-only" htmlFor="workspace-switcher">Active workspace</label>
-      <div className="flex items-center gap-2"><select className="min-h-10 max-w-52 rounded-lg border border-border bg-surface-elevated px-3 text-sm outline-none focus:ring-2 focus:ring-ring" defaultValue={activeId} id="workspace-switcher" name="workspaceId">
+      <label className="sr-only" htmlFor={id}>Active workspace</label>
+      <div className={stacked ? "grid gap-2" : "flex items-center gap-2"}><select className="min-h-10 flex-1 w-full min-w-0 rounded-xl border border-border bg-surface-elevated px-3 text-sm outline-none focus:border-cyan/60 focus:ring-2 focus:ring-ring/25" defaultValue={activeId} id={id} name="workspaceId">
         {memberships.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-      </select><button className="min-h-10 rounded-lg border border-border px-3 text-xs font-medium hover:border-primary" type="submit">Switch</button></div>
+      </select><button className={`min-h-10 rounded-lg border border-border px-3 text-xs font-medium hover:border-primary${stacked ? " w-full" : ""}`} type="submit">Switch</button></div>
     </form>
   );
 }
 
-export function AppShell({ children, memberships, activeId, userName }: { children: React.ReactNode; memberships: readonly WorkspaceSummary[]; activeId: string | undefined; userName: string }) {
-  return (
-    <div className="min-h-screen bg-background lg:grid lg:grid-cols-[248px_1fr]">
-      <aside className="hidden border-r border-border bg-card/50 p-5 lg:block">
-        <Logo />
-        <div className="mt-8"><Navigation /></div>
-      </aside>
-      <div className="min-w-0">
-        <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background/90 px-4 backdrop-blur sm:px-6 lg:px-8">
-          <div className="lg:hidden"><Logo className="text-sm" /></div>
-          <div className="hidden lg:block"><WorkspaceSelect activeId={activeId} memberships={memberships} /></div>
-          <div className="flex items-center gap-3 text-right"><div><p className="text-sm font-medium">{userName}</p><p className="text-xs text-muted-foreground">M9 analytics</p></div><Link className="text-xs text-muted-foreground hover:text-foreground" href="/api/auth/signout">Sign out</Link></div>
-        </header>
-        <details className="border-b border-border p-4 lg:hidden">
-          <summary className="cursor-pointer text-sm font-medium">Navigation and workspace</summary>
-          <div className="mt-4 grid gap-4"><WorkspaceSelect activeId={activeId} memberships={memberships} /><Navigation /></div>
-        </details>
-        {children}
-      </div>
-    </div>
-  );
+
+export function AppShell({ children, memberships, activeId, userName, isPlatformAdmin }: { children: React.ReactNode; memberships: readonly WorkspaceSummary[]; activeId: string | undefined; userName: string; isPlatformAdmin: boolean }) {
+ return <div className="app-shell obsidian-shell">
+ <a className="sr-only z-50 rounded-lg bg-card p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4" href="#workspace-content">Skip to content</a>
+ <aside className="obsidian-sidebar">
+  <Link href="/app" aria-label="HOAX1G.DEV STUDIOS overview" className="obsidian-logo"><Logo /></Link>
+  <div className="obsidian-navigation"><ChromeNavigation isPlatformAdmin={isPlatformAdmin} /></div>
+  <div className="obsidian-sidebar-brand"><Image src="/branding/hoax1g-studios-emblem.png" width={124} height={124} alt="HOAX1G studio emblem" /><p>Client Acquisition Platform<br />for Developers &amp; Agencies</p></div>
+ </aside>
+ <div className="min-w-0">
+  <header className="obsidian-topbar">
+   <MobileNavigation isPlatformAdmin={isPlatformAdmin}><Link href="/app"><Logo /></Link><div className="mt-5"><WorkspaceSelect memberships={memberships} activeId={activeId} id="mobile-workspace-switcher" /></div></MobileNavigation>
+   <form action="/app/discover/search" className="obsidian-global-search" role="search"><Search size={21} /><label className="sr-only" htmlFor="workspace-search">Search businesses</label><input id="workspace-search" name="q" placeholder="Search businesses, opportunities, audits..." type="search" /></form>
+   <div className="obsidian-topbar-actions"><Link className="obsidian-topbar-icon" href="/app/crm/tasks" aria-label="Review tasks"><Bell size={24} /></Link><Link className="obsidian-topbar-icon" href="/app/settings/profile" aria-label="Workspace settings and help"><CircleHelp size={23} /></Link><details className="obsidian-profile"><summary><span className="obsidian-avatar">{userName.split(/\s+/).map(part => part[0]).slice(0,2).join("").toUpperCase()}</span><span className="obsidian-user-name">{userName}</span><ChevronDown size={17} /></summary><div className="obsidian-profile-menu"><p>Active workspace</p><WorkspaceSelect memberships={memberships} activeId={activeId} id="desktop-workspace-switcher" stacked /><Link href="/app/settings/profile">Profile &amp; settings</Link><Link href="/api/auth/signout">Sign out</Link></div></details></div>
+  </header>
+  <div id="workspace-content" tabIndex={-1}>{children}</div>
+ </div></div>;
 }

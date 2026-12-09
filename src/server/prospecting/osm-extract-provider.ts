@@ -1,13 +1,17 @@
-import { and, asc, between, desc, eq, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { normalizeSearchPlace, resolveIndustryTags } from "@/modules/prospecting/osm-extract";
-import type { IndustryFilters } from "@/modules/prospecting/overpass";
+import { distanceKm as greatCircleKm, resolveCity } from "@/modules/prospecting/geography";
+import { OSM_EXTRACT_REGION_COUNTRY, selectCandidateDatasets } from "@/modules/prospecting/osm-datasets";
+import { assertKeyword, type IndustryFilters } from "@/modules/prospecting/overpass";
 import {
   DiscoveryProviderError,
   type BusinessSearchPage,
   type BusinessSearchQuery,
   type BusinessSearchRecord,
+  type CoverageDecision,
   type DiscoveryProvider,
+  type ProviderCapabilities,
   type ProviderLicense,
   type SourcedValue,
 } from "@/modules/prospecting/providers";
@@ -22,6 +26,8 @@ const MAX_RADIUS_KM = 50;
 const DEFAULT_PAGE_SIZE = 100;
 const EARTH_RADIUS_KM = 6371.0088;
 const KM_PER_DEGREE = 111.32;
+/** A named place must lie within this distance of a registry city's known centre to be used as that city. */
+const MAX_ANCHOR_DISTANCE_KM = 60;
 
 /** A local database read has no external quota, so runs are limited far less than calls to a public API. */
 export const OSM_EXTRACT_LIMITS: DiscoveryLimits = {
@@ -32,13 +38,24 @@ export const OSM_EXTRACT_LIMITS: DiscoveryLimits = {
   providerCooldownSeconds: 30,
 };
 
-const cursorSchema = z.object({ d: z.number().finite().min(0), i: z.number().int().positive() });
+export { OSM_EXTRACT_REGION_COUNTRY };
 
-function encodeCursor(distanceKm: number, id: number): string {
-  return Buffer.from(JSON.stringify({ d: distanceKm, i: id })).toString("base64url");
+type DatasetRow = typeof osmDatasets.$inferSelect;
+
+/** Coverage of a single dataset. Kept for callers that reason about one extract; the provider itself uses the multi-dataset selection. */
+export function datasetCoverage(dataset: Pick<DatasetRow, "regionKey" | "regionLabel" | "bbox"> & { id?: string }, query: BusinessSearchQuery): CoverageDecision {
+  const selection = selectCandidateDatasets([{ id: dataset.id ?? "single", regionKey: dataset.regionKey, regionLabel: dataset.regionLabel, bbox: dataset.bbox }], query);
+  return selection.supported ? { supported: true, basis: selection.basis } : selection;
 }
 
-function decodeCursor(cursor: string): { d: number; i: number } {
+/** The cursor also names the dataset it was issued for, so a page marker can never be replayed against different data. */
+const cursorSchema = z.object({ d: z.number().finite().min(0), i: z.number().int().positive(), ds: z.uuid().optional() });
+
+function encodeCursor(distanceKm: number, id: number, datasetId: string): string {
+  return Buffer.from(JSON.stringify({ d: distanceKm, i: id, ds: datasetId })).toString("base64url");
+}
+
+function decodeCursor(cursor: string): { d: number; i: number; ds?: string | undefined } {
   try {
     const parsed = cursorSchema.safeParse(JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")));
     if (parsed.success) return parsed.data;
@@ -68,32 +85,70 @@ export class OsmExtractProvider implements DiscoveryProvider {
     attribution: "© OpenStreetMap contributors",
   };
   readonly limits = OSM_EXTRACT_LIMITS;
+  readonly capabilities: ProviderCapabilities = {
+    // Countries the extract regions in OSM_EXTRACT_REGION_COUNTRY can serve. Whether a database actually holds one is decided by coverage().
+    countries: [...new Set(Object.values(OSM_EXTRACT_REGION_COUNTRY))].sort(), region: false, city: true, industry: true, keyword: true, pagination: "cursor", dataKind: "local_dataset",
+  };
 
   constructor(private readonly options: OsmExtractProviderOptions) {}
+
+  /** The newest ready dataset of every region. Several regions can be ready at once; a new load only replaces its own region. */
+  private async loadDatasets(): Promise<DatasetRow[]> {
+    return getDatabase().selectDistinctOn([osmDatasets.regionKey]).from(osmDatasets).where(eq(osmDatasets.status, "ready"))
+      .orderBy(osmDatasets.regionKey, desc(osmDatasets.completedAt), asc(osmDatasets.id));
+  }
+
+  async coverage(query: BusinessSearchQuery): Promise<CoverageDecision> {
+    const selection = selectCandidateDatasets(await this.loadDatasets(), query);
+    return selection.supported ? { supported: true, basis: selection.basis } : selection;
+  }
 
   async search(query: BusinessSearchQuery): Promise<BusinessSearchPage> {
     const tags = resolveIndustryTags(query.industries, this.options.industryFilters);
     if (!query.city) throw new DiscoveryProviderError("invalid_query", "Choose a city or town that is in the loaded extract.");
-    const city = normalizeSearchPlace(query.city);
+    const city = resolveCity(query.countryCode, normalizeSearchPlace(query.city));
+    const keyword = query.keyword ? assertKeyword(query.keyword) : undefined;
     const radiusKm = Math.min(MAX_RADIUS_KM, Math.max(MIN_RADIUS_KM, query.radiusKm ?? this.options.radiusKm ?? DEFAULT_RADIUS_KM));
     const pageSize = this.options.pageSize ?? DEFAULT_PAGE_SIZE;
     const cursor = query.cursor ? decodeCursor(query.cursor) : null;
     const db = getDatabase();
 
-    const [dataset] = await db.select().from(osmDatasets).where(eq(osmDatasets.status, "ready"))
-      .orderBy(desc(osmDatasets.completedAt)).limit(1);
-    if (!dataset) throw new DiscoveryProviderError("provider_unavailable", "No local OpenStreetMap extract is loaded yet.");
+    const datasets = await this.loadDatasets();
+    if (datasets.length === 0) throw new DiscoveryProviderError("provider_unavailable", "No local OpenStreetMap extract is loaded yet.");
+    const selection = selectCandidateDatasets(datasets, query);
+    if (!selection.supported) throw new DiscoveryProviderError("unsupported_location", selection.reason);
 
-    const [locality] = await db.select().from(osmLocalities).where(and(
-      eq(osmLocalities.datasetId, dataset.id),
-      sql`lower(${osmLocalities.name}) = lower(${city})`,
+    // Find the named place in the covering datasets, then search only the dataset it belongs to. One dataset per search
+    // keeps paging and provenance single-sourced, and a business present in two overlapping datasets is never listed twice.
+    const rank = new Map(selection.candidates.map((candidate, index) => [candidate.id, index] as const));
+    const localityNames = sql.join(city.osmNames.map((name) => sql`${name.toLowerCase()}`), sql`, `);
+    const found = await db.select().from(osmLocalities).where(and(
+      inArray(osmLocalities.datasetId, selection.candidates.map((candidate) => candidate.id)),
+      sql`lower(${osmLocalities.name}) in (${localityNames})`,
     )).orderBy(
       sql`case ${osmLocalities.placeType} when 'city' then 0 when 'town' then 1 when 'suburb' then 2 when 'village' then 3 else 4 end`,
       sql`${osmLocalities.population} desc nulls last`,
       asc(osmLocalities.id),
-    ).limit(1);
+    ).limit(50);
+    const placeRank: Readonly<Record<string, number>> = { city: 0, town: 1, suburb: 2, village: 3, hamlet: 4 };
+    // Place names repeat (a village called "Hạ Long" exists about 1,000 km from the city). For a registry city, only
+    // places near its known centre qualify, and the nearest wins a tie, so a namesake can never centre the search.
+    const anchor = city.known;
+    const nearby = anchor ? found.filter((place) => greatCircleKm(anchor.lat, anchor.lon, place.lat, place.lon) <= MAX_ANCHOR_DISTANCE_KM) : found;
+    const toAnchor = (place: { lat: number; lon: number }) => (anchor ? greatCircleKm(anchor.lat, anchor.lon, place.lat, place.lon) : 0);
+    const locality = nearby.toSorted((a, b) => (placeRank[a.placeType] ?? 4) - (placeRank[b.placeType] ?? 4)
+      || (b.population ?? -1) - (a.population ?? -1)
+      || (rank.get(a.datasetId) ?? 0) - (rank.get(b.datasetId) ?? 0)
+      || toAnchor(a) - toAnchor(b)
+      || a.id - b.id)[0];
     if (!locality) {
-      throw new DiscoveryProviderError("invalid_query", `"${city}" is not in the loaded ${dataset.regionLabel} extract. Check the spelling or try a nearby town.`);
+      const labels = [...new Set(selection.candidates.map((candidate) => candidate.regionLabel))].sort().join(" and ");
+      throw new DiscoveryProviderError("invalid_query", `"${city.name}" is not in the loaded ${labels} ${selection.candidates.length === 1 ? "extract" : "extracts"}. Check the spelling or try a nearby town.`);
+    }
+    const dataset = datasets.find((candidate) => candidate.id === locality.datasetId);
+    if (!dataset) throw new DiscoveryProviderError("provider_unavailable", "The dataset for this place is no longer available. Search again.");
+    if (cursor?.ds && cursor.ds !== dataset.id) {
+      throw new DiscoveryProviderError("invalid_query", "The page marker belongs to different data (the extract was reloaded). Start the search again.");
     }
 
     const centerLat = sql`${locality.lat}::double precision`;
@@ -112,6 +167,7 @@ export class OsmExtractProvider implements DiscoveryProvider {
       between(osmPlaces.lat, locality.lat - latDelta, locality.lat + latDelta),
       between(osmPlaces.lon, locality.lon - lonDelta, locality.lon + lonDelta),
       sql`${distanceKm} <= ${radiusKm}::double precision`,
+      keyword ? sql`${osmPlaces.name} ilike ${`%${keyword}%`}` : undefined,
       cursor ? sql`(${distanceKm}, ${osmPlaces.id}) > (${cursor.d}::double precision, ${cursor.i}::bigint)` : undefined,
     )).orderBy(distanceKm, asc(osmPlaces.id)).limit(pageSize + 1);
 
@@ -137,7 +193,7 @@ export class OsmExtractProvider implements DiscoveryProvider {
 
     return {
       records,
-      ...(rows.length > pageSize && last ? { cursor: encodeCursor(last.distance, last.place.id) } : {}),
+      ...(rows.length > pageSize && last ? { cursor: encodeCursor(last.distance, last.place.id, dataset.id) } : {}),
       provenance: {
         dataset_id: dataset.id,
         dataset_region: dataset.regionKey,
