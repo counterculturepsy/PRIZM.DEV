@@ -25,14 +25,33 @@ const emailIdentity = z.string().refine((value) => {
 /** The exact value of DISCOVERY_FIXTURE_ACK that allows the synthetic fixture provider outside production. */
 export const DISCOVERY_FIXTURE_ACK_VALUE = "synthetic-data-not-real-companies";
 
+/** The only database role the Vercel Production runtime may connect as. Owner credentials belong to explicitly authorized migration tooling. */
+export const PRODUCTION_RUNTIME_DATABASE_ROLE = "prizm_app";
+
+const postgresUrl = (name: string) => z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().refine(
+    (value) => value.startsWith("postgresql://") || value.startsWith("postgres://"),
+    `${name} must be a PostgreSQL URL`,
+  ).optional(),
+);
+
+function databaseUserOf(connectionString: string): string | null {
+  try {
+    return decodeURIComponent(new URL(connectionString).username) || null;
+  } catch {
+    return null;
+  }
+}
+
 export const serverEnvSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     NEXTAUTH_URL: z.url(),
-    DATABASE_URL: z.string().refine(
-      (value) => value.startsWith("postgresql://") || value.startsWith("postgres://"),
-      "DATABASE_URL must be a PostgreSQL URL",
-    ),
+    /** Local, CI, E2E and Preview connection. Ignored by the Production runtime, which uses PRIZM_RUNTIME_DATABASE_URL only. */
+    DATABASE_URL: postgresUrl("DATABASE_URL"),
+    /** Production runtime connection. Must use the restricted application role and is never overwritten by the Neon integration. */
+    PRIZM_RUNTIME_DATABASE_URL: postgresUrl("PRIZM_RUNTIME_DATABASE_URL"),
     AUTH_SECRET: z.string().min(32),
     AUTH_GITHUB_ID: optionalString,
     AUTH_GITHUB_SECRET: optionalSecret,
@@ -89,6 +108,16 @@ export const serverEnvSchema = z
     OSM_EXTRACT_RADIUS_KM: z.preprocess((value) => value === "" || value === undefined ? undefined : Number(value), z.number().min(1).max(50).optional()),
   })
   .superRefine((value, context) => {
+    // Runtime database credential. Production fails closed: only the restricted role is accepted and DATABASE_URL (owner) is never a fallback.
+    if (value.VERCEL_ENV === "production") {
+      if (!value.PRIZM_RUNTIME_DATABASE_URL) {
+        context.addIssue({ code: "custom", path: ["PRIZM_RUNTIME_DATABASE_URL"], message: "Production requires PRIZM_RUNTIME_DATABASE_URL and never falls back to DATABASE_URL." });
+      } else if (databaseUserOf(value.PRIZM_RUNTIME_DATABASE_URL) !== PRODUCTION_RUNTIME_DATABASE_ROLE) {
+        context.addIssue({ code: "custom", path: ["PRIZM_RUNTIME_DATABASE_URL"], message: `Production must connect as the restricted ${PRODUCTION_RUNTIME_DATABASE_ROLE} role.` });
+      }
+    } else if (!value.PRIZM_RUNTIME_DATABASE_URL && !value.DATABASE_URL) {
+      context.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "DATABASE_URL (or PRIZM_RUNTIME_DATABASE_URL) is required." });
+    }
     if (value.DEV_AUTH_BYPASS && value.NODE_ENV !== "development") {
       context.addIssue({
         code: "custom",
@@ -184,6 +213,13 @@ export const serverEnvSchema = z
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+/** The single credential the application runtime connects with. The schema guarantees Production has a restricted-role runtime URL. */
+export function resolveRuntimeDatabaseUrl(env: Pick<ServerEnv, "DATABASE_URL" | "PRIZM_RUNTIME_DATABASE_URL" | "VERCEL_ENV">): string {
+  const url = env.PRIZM_RUNTIME_DATABASE_URL ?? (env.VERCEL_ENV === "production" ? undefined : env.DATABASE_URL);
+  if (!url) throw new Error("Invalid server environment: no runtime database credential is configured");
+  return url;
+}
 
 export function getServerEnv(source: NodeJS.ProcessEnv = process.env): ServerEnv {
   const result = serverEnvSchema.safeParse(source);
