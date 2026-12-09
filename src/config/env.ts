@@ -36,9 +36,17 @@ const postgresUrl = (name: string) => z.preprocess(
   ).optional(),
 );
 
+/** The driver lets query parameters such as `user`, `host` or `options` override the URL's own identity, so only inert ones are accepted. */
+const SAFE_RUNTIME_QUERY_PARAMETERS = new Set(["sslmode", "channel_binding", "connect_timeout", "application_name"]);
+
+/** The authority user, or null when the URL is unparseable or carries a query parameter that could change who or where the driver connects. */
 function databaseUserOf(connectionString: string): string | null {
   try {
-    return decodeURIComponent(new URL(connectionString).username) || null;
+    const url = new URL(connectionString);
+    for (const name of url.searchParams.keys()) {
+      if (!SAFE_RUNTIME_QUERY_PARAMETERS.has(name.toLowerCase())) return null;
+    }
+    return decodeURIComponent(url.username) || null;
   } catch {
     return null;
   }
@@ -115,8 +123,8 @@ export const serverEnvSchema = z
       } else if (databaseUserOf(value.PRIZM_RUNTIME_DATABASE_URL) !== PRODUCTION_RUNTIME_DATABASE_ROLE) {
         context.addIssue({ code: "custom", path: ["PRIZM_RUNTIME_DATABASE_URL"], message: `Production must connect as the restricted ${PRODUCTION_RUNTIME_DATABASE_ROLE} role.` });
       }
-    } else if (!value.PRIZM_RUNTIME_DATABASE_URL && !value.DATABASE_URL) {
-      context.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "DATABASE_URL (or PRIZM_RUNTIME_DATABASE_URL) is required." });
+    } else if (!value.DATABASE_URL) {
+      context.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "DATABASE_URL is required outside Production." });
     }
     if (value.DEV_AUTH_BYPASS && value.NODE_ENV !== "development") {
       context.addIssue({
@@ -216,7 +224,8 @@ export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
 /** The single credential the application runtime connects with. The schema guarantees Production has a restricted-role runtime URL. */
 export function resolveRuntimeDatabaseUrl(env: Pick<ServerEnv, "DATABASE_URL" | "PRIZM_RUNTIME_DATABASE_URL" | "VERCEL_ENV">): string {
-  const url = env.PRIZM_RUNTIME_DATABASE_URL ?? (env.VERCEL_ENV === "production" ? undefined : env.DATABASE_URL);
+  // Outside Production only DATABASE_URL counts, so a stray runtime variable in a shell can never redirect E2E, CI or Preview.
+  const url = env.VERCEL_ENV === "production" ? env.PRIZM_RUNTIME_DATABASE_URL : env.DATABASE_URL;
   if (!url) throw new Error("Invalid server environment: no runtime database credential is configured");
   return url;
 }

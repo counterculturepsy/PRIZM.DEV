@@ -50,6 +50,19 @@ describe("serverEnvSchema", () => {
       expect(serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: appUrl, DATABASE_URL: undefined }).success).toBe(true);
     });
 
+    it("rejects query parameters that let the driver override the user, host, database or role", () => {
+      for (const suffix of ["user=neondb_owner", "host=other.example.test", "dbname=other", "options=-c%20role%3Dneondb_owner", "password=other-secret"]) {
+        const result = serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: `${appUrl}&${suffix}` });
+        expect(result.success).toBe(false);
+        expect(JSON.stringify(result.error?.issues)).not.toContain("other-secret");
+      }
+    });
+
+    it("accepts the inert connection parameters Neon issues", () => {
+      const withParameters = `${appUrl}&channel_binding=require&connect_timeout=15`;
+      expect(serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: withParameters }).success).toBe(true);
+    });
+
     it("rejects a malformed or non-PostgreSQL Production runtime URL without echoing it", () => {
       for (const bad of ["sqlite://prizm_app@x/db", "postgresql://not a url", "postgresql://:secret@host/db"]) {
         const result = serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: bad });
@@ -58,11 +71,19 @@ describe("serverEnvSchema", () => {
       }
     });
 
-    it("keeps Preview, CI and local runs on DATABASE_URL and requires one of the two", () => {
+    it("keeps Preview, CI and local runs on DATABASE_URL and requires it", () => {
       for (const environment of [{ VERCEL_ENV: "preview" }, { VERCEL_ENV: undefined }]) {
         expect(resolveRuntimeDatabaseUrl(serverEnvSchema.parse({ ...valid, ...environment }))).toBe(valid.DATABASE_URL);
       }
       expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: "preview", DATABASE_URL: undefined }).success).toBe(false);
+    });
+
+    it("ignores a stray runtime URL outside Production so it cannot redirect Preview, CI or E2E", () => {
+      for (const environment of [{ VERCEL_ENV: "preview" }, { VERCEL_ENV: undefined }]) {
+        const parsed = serverEnvSchema.parse({ ...valid, ...environment, PRIZM_RUNTIME_DATABASE_URL: appUrl });
+        expect(resolveRuntimeDatabaseUrl(parsed)).toBe(valid.DATABASE_URL);
+      }
+      expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: "preview", DATABASE_URL: undefined, PRIZM_RUNTIME_DATABASE_URL: appUrl }).success).toBe(false);
     });
 
     it("throws a sanitized error if resolution is attempted without a Production runtime URL", () => {
