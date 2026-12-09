@@ -1,13 +1,13 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { getServerEnv } from "@/config/env";
+import { getServerEnv, resolveRuntimeDatabaseUrl } from "@/config/env";
 import * as schema from "./schema";
 
 const globalDatabase = globalThis as unknown as { prizmPool?: Pool };
 
 export function getDatabase() {
   const env = getServerEnv();
-  const pool = globalDatabase.prizmPool ?? new Pool({ connectionString: env.DATABASE_URL, max: 10 });
+  const pool = globalDatabase.prizmPool ?? new Pool({ connectionString: resolveRuntimeDatabaseUrl(env), max: 10 });
   globalDatabase.prizmPool = pool;
   return drizzle(pool, { schema });
 }

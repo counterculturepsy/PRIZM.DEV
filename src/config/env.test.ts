@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { serverEnvSchema } from "./env";
+import { resolveRuntimeDatabaseUrl, serverEnvSchema } from "./env";
 
 const valid = {
   NODE_ENV: "test",
@@ -24,6 +24,72 @@ describe("serverEnvSchema", () => {
   it("rejects non-PostgreSQL database URLs", () => {
     const result = serverEnvSchema.safeParse({ ...valid, DATABASE_URL: "sqlite://local.db" });
     expect(result.success).toBe(false);
+  });
+
+  describe("runtime database credential", () => {
+    const production = { ...valid, NODE_ENV: "production", VERCEL_ENV: "production" };
+    const appUrl = "postgresql://prizm_app:fictional-app-secret@pooler.example.test/neondb?sslmode=require";
+    const ownerUrl = "postgresql://neondb_owner:fictional-owner-secret@pooler.example.test/neondb?sslmode=require";
+
+    it("requires a runtime URL in Production and never falls back to DATABASE_URL", () => {
+      const result = serverEnvSchema.safeParse({ ...production, DATABASE_URL: ownerUrl });
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.error?.issues)).not.toContain("fictional-owner-secret");
+    });
+
+    it("rejects the owner role as the Production runtime credential", () => {
+      expect(serverEnvSchema.safeParse({ ...production, DATABASE_URL: ownerUrl, PRIZM_RUNTIME_DATABASE_URL: ownerUrl }).success).toBe(false);
+    });
+
+    it("accepts the restricted role in Production even when an owner DATABASE_URL is also present", () => {
+      const parsed = serverEnvSchema.parse({ ...production, DATABASE_URL: ownerUrl, PRIZM_RUNTIME_DATABASE_URL: appUrl });
+      expect(resolveRuntimeDatabaseUrl(parsed)).toBe(appUrl);
+    });
+
+    it("accepts a Production runtime URL when DATABASE_URL is absent", () => {
+      expect(serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: appUrl, DATABASE_URL: undefined }).success).toBe(true);
+    });
+
+    it("rejects query parameters that let the driver override the user, host, database or role", () => {
+      for (const suffix of ["user=neondb_owner", "host=other.example.test", "dbname=other", "options=-c%20role%3Dneondb_owner", "password=other-secret"]) {
+        const result = serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: `${appUrl}&${suffix}` });
+        expect(result.success).toBe(false);
+        expect(JSON.stringify(result.error?.issues)).not.toContain("other-secret");
+      }
+    });
+
+    it("accepts the inert connection parameters Neon issues", () => {
+      const withParameters = `${appUrl}&channel_binding=require&connect_timeout=15`;
+      expect(serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: withParameters }).success).toBe(true);
+    });
+
+    it("rejects a malformed or non-PostgreSQL Production runtime URL without echoing it", () => {
+      for (const bad of ["sqlite://prizm_app@x/db", "postgresql://not a url", "postgresql://:secret@host/db"]) {
+        const result = serverEnvSchema.safeParse({ ...production, PRIZM_RUNTIME_DATABASE_URL: bad });
+        expect(result.success).toBe(false);
+        expect(JSON.stringify(result.error?.issues)).not.toContain("secret@host");
+      }
+    });
+
+    it("keeps Preview, CI and local runs on DATABASE_URL and requires it", () => {
+      for (const environment of [{ VERCEL_ENV: "preview" }, { VERCEL_ENV: undefined }]) {
+        expect(resolveRuntimeDatabaseUrl(serverEnvSchema.parse({ ...valid, ...environment }))).toBe(valid.DATABASE_URL);
+      }
+      expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: "preview", DATABASE_URL: undefined }).success).toBe(false);
+    });
+
+    it("ignores a stray runtime URL outside Production so it cannot redirect Preview, CI or E2E", () => {
+      for (const environment of [{ VERCEL_ENV: "preview" }, { VERCEL_ENV: undefined }]) {
+        const parsed = serverEnvSchema.parse({ ...valid, ...environment, PRIZM_RUNTIME_DATABASE_URL: appUrl });
+        expect(resolveRuntimeDatabaseUrl(parsed)).toBe(valid.DATABASE_URL);
+      }
+      expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: "preview", DATABASE_URL: undefined, PRIZM_RUNTIME_DATABASE_URL: appUrl }).success).toBe(false);
+    });
+
+    it("throws a sanitized error if resolution is attempted without a Production runtime URL", () => {
+      expect(() => resolveRuntimeDatabaseUrl({ VERCEL_ENV: "production", DATABASE_URL: ownerUrl, PRIZM_RUNTIME_DATABASE_URL: undefined })).toThrow(/no runtime database credential/);
+      expect(() => resolveRuntimeDatabaseUrl({ VERCEL_ENV: "production", DATABASE_URL: ownerUrl, PRIZM_RUNTIME_DATABASE_URL: undefined })).not.toThrow(/fictional-owner-secret/);
+    });
   });
 
   it("allows the authentication bypass only in local development", () => {
@@ -185,6 +251,7 @@ describe("TEST-ONLY email mode configuration", () => {
       ADMIN_NOTIFICATION_EMAIL: "admin@hoax1g.dev",
     };
     expect(serverEnvSchema.safeParse(normal).success).toBe(true);
-    expect(serverEnvSchema.safeParse({ ...normal, VERCEL_ENV: "production" }).success).toBe(true);
+    const restrictedRuntime = "postgresql://prizm_app:fictional-app-secret@pooler.example.test/neondb";
+    expect(serverEnvSchema.safeParse({ ...normal, VERCEL_ENV: "production", PRIZM_RUNTIME_DATABASE_URL: restrictedRuntime }).success).toBe(true);
   });
 });

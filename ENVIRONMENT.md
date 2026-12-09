@@ -5,7 +5,8 @@ Copy `.env.example` to `.env.local`. Never commit real values.
 | Variable | Required | Scope | Purpose |
 | --- | --- | --- | --- |
 | `NEXTAUTH_URL` | Yes | Server | Canonical application origin used by Auth.js |
-| `DATABASE_URL` | Yes | Server | PostgreSQL connection string |
+| `DATABASE_URL` | Yes outside Vercel Production | Server | PostgreSQL connection string for local, CI, E2E and Preview. The Vercel Production runtime ignores it. Migrations (`drizzle-kit`) also read it, using an owner credential supplied only to that command. |
+| `PRIZM_RUNTIME_DATABASE_URL` | Yes on Vercel Production | Server | Production runtime connection. Must authenticate as the restricted `prizm_app` role; the owner role is refused at startup. Set it as a Sensitive variable that no integration manages. Production never falls back to `DATABASE_URL`. |
 | `AUTH_SECRET` | Yes | Server | At least 32 characters; session signing |
 | `AUTH_GITHUB_ID/SECRET` | Pair | Server | GitHub OAuth |
 | `AUTH_GOOGLE_ID/SECRET` | Pair | Server | Google OAuth (Google/Gmail sign-in); production callback: `https://prizm-dev-sigma.vercel.app/api/auth/callback/google` |
