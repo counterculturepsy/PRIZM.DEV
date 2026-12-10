@@ -141,6 +141,13 @@
       "when": 1794906416722,
       "tag": "0019_kit_share_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796863043795,
+      "tag": "0020_company_sources_workspace_company_fk",
+      "breakpoints": true
     }
   ]
 }

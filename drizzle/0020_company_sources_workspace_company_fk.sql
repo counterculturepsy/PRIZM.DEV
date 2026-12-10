@@ -1,0 +1,1 @@
+ALTER TABLE "company_sources" ADD CONSTRAINT "company_sources_workspace_company_fk" FOREIGN KEY ("workspace_id","company_id") REFERENCES "public"."companies"("workspace_id","id") ON DELETE cascade ON UPDATE no action;
