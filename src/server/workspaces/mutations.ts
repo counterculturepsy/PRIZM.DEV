@@ -11,7 +11,10 @@ import {
   workspaces,
   users,
 } from "@/server/db/schema";
-import type { WorkspaceScope } from "@/modules/workspaces/scope";
+import { WorkspaceAccessError, type WorkspaceScope } from "@/modules/workspaces/scope";
+import { assertScopeCapability } from "@/server/workspaces/authorize";
+
+const invitableRoles = ["admin", "sales", "developer", "viewer"] as const;
 import { toSlug } from "@/modules/workspaces/validation";
 
 export async function createWorkspace(input: { name: string; userId: string }) {
@@ -56,6 +59,7 @@ export async function completeOnboarding(
   },
 ) {
   const db = getDatabase();
+  await assertScopeCapability(db, scope, "manage_workspace");
   await db.transaction(async (tx) => {
     for (const serviceName of input.services) {
       await tx
@@ -91,12 +95,20 @@ export async function createWorkspaceInvitation(
   scope: WorkspaceScope,
   input: { email: string; role: "admin" | "sales" | "developer" | "viewer" },
 ) {
+  // The type already excludes "owner"; enforce it at runtime too, so an unvalidated caller cannot mint one.
+  if (!invitableRoles.includes(input.role)) throw new WorkspaceInvitationError("Choose a valid role for the invitation.");
   const token = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(token).digest("hex");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
   const db = getDatabase();
 
   await db.transaction(async (tx) => {
+    try {
+      await assertScopeCapability(tx, scope, "manage_members");
+    } catch (error) {
+      if (error instanceof WorkspaceAccessError) throw new WorkspaceInvitationError("You do not have permission to invite members to this workspace.");
+      throw error;
+    }
     const [existingMember] = await tx
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
@@ -159,6 +171,8 @@ export async function acceptWorkspaceInvitation(input: { token: string; userId: 
       .limit(1);
 
     if (!invitation || invitation.expiresAt <= new Date()) return null;
+    // Ownership is never delegated by invitation, even if a row was written around the service.
+    if (!invitableRoles.includes(invitation.role as (typeof invitableRoles)[number])) return null;
     if (invitation.email !== input.email.trim().toLowerCase()) return null;
 
     await tx
