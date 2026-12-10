@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { WorkspaceScope } from "@/modules/workspaces/scope";
+import { WorkspaceAccessError, type WorkspaceScope } from "@/modules/workspaces/scope";
+import { assertScopeCapability } from "@/server/workspaces/authorize";
 import { dealLifecycle, normalizeEmail, normalizePhone, type DealStage } from "@/modules/crm/validation";
 import { getDatabase } from "@/server/db";
 import {
@@ -24,6 +25,16 @@ export class CrmMutationError extends Error {
   }
 }
 
+/** Every CRM mutation proves the caller's role and live membership here, whatever route, job or action called it. */
+async function authorizeCrmWrite(scope: WorkspaceScope) {
+  try {
+    await assertScopeCapability(getDatabase(), scope, "write");
+  } catch (error) {
+    if (error instanceof WorkspaceAccessError) throw new CrmMutationError("You do not have permission to change CRM records in this workspace.");
+    throw error;
+  }
+}
+
 async function requireLead(scope: WorkspaceScope, leadId: string) {
   const [lead] = await getDatabase().select({ id: leads.id, companyId: leads.companyId, title: leads.title })
     .from(leads).where(and(eq(leads.workspaceId, scope.workspaceId), eq(leads.id, leadId))).limit(1);
@@ -32,6 +43,7 @@ async function requireLead(scope: WorkspaceScope, leadId: string) {
 }
 
 export async function createCrmLead(scope: WorkspaceScope, input: { companyId: string; sourceOpportunityId?: string | undefined; title: string }) {
+  await authorizeCrmWrite(scope);
   const db = getDatabase();
   return db.transaction(async (tx) => {
     // Serialize lead conversion with opportunity materialization. Both operations lock the tenant/company
@@ -80,6 +92,7 @@ export async function createCrmLead(scope: WorkspaceScope, input: { companyId: s
 }
 
 export async function changeDealStage(scope: WorkspaceScope, input: { leadId: string; stage: DealStage; lostReason?: string | undefined }) {
+  await authorizeCrmWrite(scope);
   if (input.stage === "lost" && !input.lostReason?.trim()) {
     throw new CrmMutationError("Add a brief reason when closing a deal as lost.");
   }
@@ -129,6 +142,7 @@ export type LeadDetailsInput = Readonly<{
 
 /** Edits the lead and its deal as one unit, rejecting stale edits instead of silently overwriting them. */
 export async function updateLeadDetails(scope: WorkspaceScope, input: LeadDetailsInput) {
+  await authorizeCrmWrite(scope);
   const title = input.title.trim();
   if (title.length < 2 || title.length > 160) throw new CrmMutationError("Use a lead title of 2 to 160 characters.");
   if (!/^[A-Z]{3}$/.test(input.currency)) throw new CrmMutationError("Use a three-letter currency code.");
@@ -181,6 +195,7 @@ export async function addCrmContact(scope: WorkspaceScope, input: {
   leadId: string; firstName: string; lastName?: string | undefined; roleTitle?: string | undefined; email?: string | undefined; phone?: string | undefined;
   sourceKind: "user_supplied" | "observed"; sourceLabel: string; sourceUrl?: string | undefined; confidence: "high" | "medium" | "low";
 }) {
+  await authorizeCrmWrite(scope);
   const lead = await requireLead(scope, input.leadId);
   const normalizedEmail = normalizeEmail(input.email);
   const normalizedPhone = normalizePhone(input.phone);
@@ -207,6 +222,7 @@ export async function addCrmContact(scope: WorkspaceScope, input: {
 }
 
 export async function addCrmNote(scope: WorkspaceScope, input: { leadId: string; body: string }) {
+  await authorizeCrmWrite(scope);
   const lead = await requireLead(scope, input.leadId);
   return getDatabase().transaction(async (tx) => {
     const [note] = await tx.insert(crmNotes).values({ workspaceId: scope.workspaceId, leadId: lead.id, authorUserId: scope.userId, body: input.body })
@@ -219,6 +235,7 @@ export async function addCrmNote(scope: WorkspaceScope, input: { leadId: string;
 }
 
 export async function addCrmTask(scope: WorkspaceScope, input: { leadId: string; title: string; description?: string | undefined; dueAt?: Date | undefined; assignedToUserId?: string | undefined }) {
+  await authorizeCrmWrite(scope);
   const lead = await requireLead(scope, input.leadId);
   if (input.assignedToUserId) {
     const [member] = await getDatabase().select({ userId: workspaceMembers.userId }).from(workspaceMembers).where(and(
@@ -239,6 +256,7 @@ export async function addCrmTask(scope: WorkspaceScope, input: { leadId: string;
 }
 
 export async function completeCrmTask(scope: WorkspaceScope, taskId: string) {
+  await authorizeCrmWrite(scope);
   const db = getDatabase();
   const [task] = await db.select({ id: crmTasks.id, leadId: crmTasks.leadId, title: crmTasks.title, status: crmTasks.status }).from(crmTasks)
     .where(and(eq(crmTasks.workspaceId, scope.workspaceId), eq(crmTasks.id, taskId))).limit(1);
@@ -256,6 +274,7 @@ export async function completeCrmTask(scope: WorkspaceScope, taskId: string) {
 }
 
 export async function suppressCrmContact(scope: WorkspaceScope, input: { leadId: string; contactId: string; channel: "email" | "phone"; reason: string }) {
+  await authorizeCrmWrite(scope);
   const lead = await requireLead(scope, input.leadId);
   const db = getDatabase();
   const [contact] = await db.select({ id: contacts.id, companyId: contacts.companyId, normalizedEmail: contacts.normalizedEmail, normalizedPhone: contacts.normalizedPhone })

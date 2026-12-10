@@ -933,6 +933,8 @@ export const companySources = pgTable(
     uniqueIndex("company_sources_workspace_source_unique").on(table.workspaceId, table.sourceKey),
     index("company_sources_workspace_company_idx").on(table.workspaceId, table.companyId),
     index("company_sources_workspace_provider_idx").on(table.workspaceId, table.provider),
+    // Tenant integrity (migration 0020): a source row can only describe a company of its own workspace.
+    foreignKey({ columns: [table.workspaceId, table.companyId], foreignColumns: [companies.workspaceId, companies.id], name: "company_sources_workspace_company_fk" }).onDelete("cascade"),
   ],
 );
 
